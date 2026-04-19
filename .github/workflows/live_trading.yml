@@ -1,0 +1,101 @@
+name: S6 Live Trading — HDFCBANK / LT / AXISBANK
+
+# =============================================================================
+# Trigger: manual only (workflow_dispatch).
+# Run this workflow every morning at 09:10 IST from the GitHub Actions UI.
+#
+# GitHub Actions 6-hour job limit:
+#   Triggered at 09:10 IST  →  absolute deadline 15:10 IST
+#   Engine force-exits at 15:05 IST to close cleanly before the deadline.
+#
+# Secrets required (set in repo Settings → Secrets → Actions):
+#   STOCKSDEVELOPER_API_KEY  — your Stocksdeveloper API key
+#   STOCKSDEVELOPER_ACCOUNT  — your pseudo-account name (e.g. AbhiZerodha)
+#
+# Safety:
+#   You must type "LIVE" in the confirm field when triggering. Any other
+#   value aborts the workflow immediately without placing any orders.
+# =============================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: >
+          Type  LIVE  to place real orders on Zerodha.
+          Any other value runs in PAPER mode (signals logged, no orders).
+        required: true
+        default: 'PAPER'
+
+jobs:
+  trade:
+    name: S6 Live Engine
+    runs-on: ubuntu-latest
+
+    # Hard cap: slightly under 6 hours so GitHub doesn't kill us mid-position.
+    # The engine self-exits at 15:05 IST; this is the safety net.
+    timeout-minutes: 355
+
+    env:
+      # API credentials injected from GitHub Secrets — never stored in code
+      STOCKSDEVELOPER_API_KEY: ${{ secrets.STOCKSDEVELOPER_API_KEY }}
+      STOCKSDEVELOPER_ACCOUNT: ${{ secrets.STOCKSDEVELOPER_ACCOUNT }}
+
+      # Trade mode: LIVE if user typed "LIVE", otherwise PAPER
+      TRADE_MODE: ${{ github.event.inputs.confirm == 'LIVE' && 'LIVE' || 'PAPER' }}
+
+    steps:
+      # ── 0. Confirm intent ──────────────────────────────────────────────
+      - name: Show trade mode
+        run: |
+          echo "=================================================="
+          if [ "${{ github.event.inputs.confirm }}" = "LIVE" ]; then
+            echo "  MODE: LIVE — real orders will be placed on Zerodha"
+          else
+            echo "  MODE: PAPER — signals will be logged, NO real orders"
+            echo "  (Type LIVE in the confirm field to trade with real money)"
+          fi
+          echo "  Stocks  : HDFCBANK, LT, AXISBANK"
+          echo "  Strategy: S6 Retracement Re-Entry"
+          echo "  Size    : INR 1,00,000 per trade"
+          echo "  Exit    : 15:05 IST (force-exit all open positions)"
+          echo "=================================================="
+
+      # ── 1. Checkout ────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. Python setup ────────────────────────────────────────────────
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: ilango-live/requirements.txt
+
+      # ── 3. Install dependencies ────────────────────────────────────────
+      - name: Install dependencies
+        run: pip install -r ilango-live/requirements.txt
+
+      # ── 4. Connectivity check ──────────────────────────────────────────
+      - name: Pre-flight connectivity test
+        working-directory: ilango-live
+        run: python test_connection.py
+        env:
+          # Override TRADE_MODE to PAPER for the pre-flight test
+          # so no test orders are accidentally placed
+          TRADE_MODE: PAPER
+
+      # ── 5. Run live engine (blocks until 15:05 IST force-exit) ────────
+      - name: Run S6 live trading engine
+        working-directory: ilango-live
+        run: python run_live.py
+
+      # ── 6. Upload logs as artifact (available for 90 days) ────────────
+      - name: Upload trade logs
+        if: always()    # upload even if a step failed
+        uses: actions/upload-artifact@v4
+        with:
+          name: trade-logs-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ilango-live/logs/
+          retention-days: 90
