@@ -1,0 +1,17 @@
+# Secrets
+.env
+
+# Runtime state (resets each day)
+state/positions.json
+state/*.json
+state/*.tmp
+
+# Logs (large, generated daily)
+logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
